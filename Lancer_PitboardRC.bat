@@ -1,5 +1,6 @@
 @echo off
 setlocal
+chcp 65001 >nul
 cd /d "%~dp0"
 title HotRC Driver - PitboardRC
 
@@ -11,11 +12,14 @@ echo.
 set "PY_CMD="
 where py >nul 2>&1
 if %errorlevel%==0 (
-    set "PY_CMD=py -3"
-) else (
+    py -3 --version >nul 2>&1
+    if %errorlevel%==0 set "PY_CMD=py -3"
+)
+if "%PY_CMD%"=="" (
     where python >nul 2>&1
     if %errorlevel%==0 (
-        set "PY_CMD=python"
+        python --version >nul 2>&1
+        if %errorlevel%==0 set "PY_CMD=python"
     )
 )
 

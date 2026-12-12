@@ -240,7 +240,20 @@ def wait_for(fn, timeout=8.0, desc="condition"):
     raise AssertionError(f"Timeout waiting for {desc} (last={last_val!r})")
 
 
+def is_port_in_use(host: str, port: int) -> bool:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.settimeout(0.4)
+        return s.connect_ex((host, port)) == 0
+
+
 def run_e2e():
+    if is_port_in_use("127.0.0.1", DRIVER_PORT):
+        print(
+            f"[ERREUR] Le port {DRIVER_PORT} est déjà occupé (un driver pitboard_driver.py tourne déjà).\n"
+            f"Arrêtez le driver actif avant de lancer le test E2E pour éviter tout conflit."
+        )
+        sys.exit(2)
+
     print("=== 1. Démarrage du simulateur Arduino Nano (PTY) ===")
     sim = ArduinoNanoPTYSimulator()
     sim.start()
@@ -249,6 +262,7 @@ def run_e2e():
     driver_proc = None
     chrome_proc = None
     tmp_profile = tempfile.mkdtemp(prefix="hotrc_chrome_test_")
+    tmp_cfg_path = os.path.join(tmp_profile, "test_driver_config.json")
     cdp = None
 
     try:
@@ -263,20 +277,24 @@ def run_e2e():
                 str(DRIVER_PORT),
                 "--mode",
                 "rc",
+                "--config-file",
+                tmp_cfg_path,
                 "--no-browser",
             ],
             stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
         )
 
         # Attendre que le serveur HTTP/WS soit prêt et reçoive les trames Série
+        def _wait_driver():
+            if driver_proc.poll() is not None:
+                err = (driver_proc.stderr.read() or b"").decode("utf-8", errors="replace")
+                raise RuntimeError(f"pitboard_driver.py s'est arrêté prématurément: {err}")
+            s = http_json(f"http://127.0.0.1:{DRIVER_PORT}/api/state")
+            return s if s.get("status") == "OK" and s.get("hz", 0) >= 20 else None
+
         state = wait_for(
-            lambda: (
-                s
-                if (s := http_json(f"http://127.0.0.1:{DRIVER_PORT}/api/state")).get("status") == "OK"
-                and s.get("hz", 0) >= 20
-                else None
-            ),
+            _wait_driver,
             timeout=6.0,
             desc="driver receiving serial CSV frames",
         )
@@ -418,6 +436,11 @@ def run_e2e():
         assert abs(gp_std["buttons"][6]["value"] - 0.75) < 0.03  # LT = Frein analogique
         assert gp_std["buttons"][7]["value"] == 0.0              # RT = Gaz à 0
         assert gp_std["buttons"][1]["pressed"] is True           # B = CH4
+        # Vérifie que gamepaddisconnected a bien annoncé l'ANCIEN ID (Radio RC)
+        disc_events = [e for e in snap_std["events"] if e["type"] == "gamepaddisconnected"]
+        assert disc_events and "RC-to-PC" in (disc_events[-1]["id"] or ""), (
+            f"gamepaddisconnected doit porter l'ancien ID RC: {disc_events}"
+        )
         print(
             f"    [OK] Mode Manette Standard Xbox/PS : mapping={gp_std['mapping']!r}, "
             f"steer={gp_std['axes'][0]:.2f}, LT(frein)={gp_std['buttons'][6]['value']:.2f}, "
@@ -459,17 +482,6 @@ def run_e2e():
         )
         assert snap_kb["kbState"] == {"left": True, "right": False, "up": True, "down": False}
         print(f"    [OK] Mode Clavier Virtuel vérifié : {snap_kb['kbState']}")
-
-        # Restaurer la config propre par défaut (mode rc avec expo/deadzone RC)
-        http_json(
-            f"http://127.0.0.1:{DRIVER_PORT}/api/config",
-            method="POST",
-            body={
-                "mode": "rc",
-                "steering": {"invert": False, "deadzone": 0.02, "expo": 0.15, "dualRate": 1.0, "trim": 0.0},
-                "throttle": {"invert": False, "deadzone": 0.03, "expo": 0.10, "dualRate": 1.0, "trim": 0.0},
-            },
-        )
         print("\n=== SUCCÈS TOTAL : toute la chaîne Arduino PTY -> Driver -> WebSocket -> Chrome Extension -> navigator.getGamepads() est validée ! ===")
 
     finally:

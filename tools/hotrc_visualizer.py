@@ -514,8 +514,9 @@ class HotRCBackend:
             pass
 
         self.reset_peaks()
-        self.stop_event.clear()
+        conn_stop = threading.Event()
         with self.lock:
+            self.stop_event = conn_stop
             self.serial_conn = conn
             self.connected = True
             self.current_port = device
@@ -523,15 +524,19 @@ class HotRCBackend:
             self.last_rx_time = 0.0
             self.frame_timestamps.clear()
 
-        self.serial_thread = threading.Thread(target=self._serial_loop, daemon=True)
+        self.serial_thread = threading.Thread(
+            target=self._serial_loop, args=(conn, conn_stop), daemon=True
+        )
         self.serial_thread.start()
         return True, "Connecté"
 
     def disconnect(self) -> None:
-        self.stop_event.set()
         with self.lock:
+            stop_evt = self.stop_event
             conn = self.serial_conn
+            prev_thread = self.serial_thread
             self.serial_conn = None
+            self.serial_thread = None
             self.connected = False
             self.current_port = ""
             self.channels = [0, 0, 0, 0]
@@ -540,19 +545,18 @@ class HotRCBackend:
             self.failsafe = True
             self.frame_timestamps.clear()
             self.cal_active = False
+        stop_evt.set()
         if conn is not None:
             try:
                 conn.close()
             except Exception:
                 pass
+        if prev_thread is not None and prev_thread is not threading.current_thread():
+            prev_thread.join(timeout=0.5)
 
-    def _serial_loop(self) -> None:
+    def _serial_loop(self, conn, conn_stop: threading.Event) -> None:
         consecutive_errors = 0
-        while not self.stop_event.is_set():
-            with self.lock:
-                conn = self.serial_conn
-            if conn is None:
-                break
+        while not conn_stop.is_set():
             try:
                 raw_line = conn.readline()
                 consecutive_errors = 0
@@ -580,6 +584,8 @@ class HotRCBackend:
                 now = time.monotonic()
 
                 with self.lock:
+                    if self.serial_conn is not conn:
+                        break
                     self.channels = vals
                     self.raw_us = us_vals
                     self.has_raw_stream = has_raw
@@ -604,11 +610,15 @@ class HotRCBackend:
             except ValueError:
                 continue
             except Exception as exc:
+                if conn_stop.is_set():
+                    break
                 consecutive_errors += 1
-                if consecutive_errors < 5 and not self.stop_event.is_set():
+                if consecutive_errors < 5:
                     time.sleep(0.15)
                     continue
                 with self.lock:
+                    if self.serial_conn is not conn:
+                        break
                     self.last_error = (
                         "Port occupé, invalide ou débranché — fermez tout Serial Monitor "
                         "(PlatformIO / Arduino IDE), vérifiez le port USB (/dev/cu.usbserial-* "

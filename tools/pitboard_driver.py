@@ -23,6 +23,7 @@ import json
 import math
 import os
 import re
+import select
 import shutil
 import signal
 import socket
@@ -31,6 +32,7 @@ import subprocess
 import sys
 import threading
 import time
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -113,11 +115,11 @@ def default_config() -> dict:
     }
 
 
-def load_saved_config() -> dict:
+def load_saved_config(config_path: str = CONFIG_FILE) -> dict:
     cfg = default_config()
-    if os.path.exists(CONFIG_FILE):
+    if config_path and os.path.exists(config_path):
         try:
-            with open(CONFIG_FILE, "r", encoding="utf-8") as f:
+            with open(config_path, "r", encoding="utf-8") as f:
                 saved = json.load(f)
             if isinstance(saved, dict):
                 if saved.get("mode") in ("rc", "standard", "keyboard"):
@@ -134,9 +136,11 @@ def load_saved_config() -> dict:
     return cfg
 
 
-def save_config(cfg: dict) -> None:
+def save_config(cfg: dict, config_path: str = CONFIG_FILE) -> None:
+    if not config_path:
+        return
     try:
-        with open(CONFIG_FILE, "w", encoding="utf-8") as f:
+        with open(config_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2, ensure_ascii=False)
     except Exception:
         pass
@@ -213,12 +217,27 @@ class WebSocketClient:
         self.role = role
         self.send_lock = threading.Lock()
         self.closed = False
+        self.stall_count = 0
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except Exception:
+            pass
 
     def send_text(self, text: str) -> bool:
         if self.closed:
             return False
         frame = ws_encode_frame(text.encode("utf-8"), opcode=0x1)
         try:
+            # Vérifie que le socket accepte l'écriture rapidement afin qu'un onglet
+            # ralenti ne bloque jamais la boucle 100 Hz pour l'onglet PitboardRC
+            _, writable, _ = select.select([], [self.sock], [], 0.05)
+            if not writable:
+                self.stall_count += 1
+                if self.stall_count >= 15:
+                    self.closed = True
+                    return False
+                return True
+            self.stall_count = 0
             with self.send_lock:
                 self.sock.sendall(frame)
             return True
@@ -258,14 +277,16 @@ class WebSocketClient:
 # ============================================================================
 
 class PitboardDriver:
-    def __init__(self) -> None:
+    def __init__(self, config_file: str = CONFIG_FILE) -> None:
         self.lock = threading.Lock()
-        self.config = load_saved_config()
+        self.config_file = config_file
+        self.config = load_saved_config(config_file)
 
         # Source active : "none", "serial", "emulator"
         self.source = "none"
         self.current_port = ""
         self.preferred_port = ""
+        self.user_disconnected = False
         self.last_error = ""
 
         # État brut (provenant de l'Arduino Nano / ESP32 ou de l'émulateur)
@@ -390,10 +411,11 @@ class PitboardDriver:
         if not device:
             return False, "Aucun port Série sélectionné"
 
-        self.disconnect_serial()
+        self.disconnect_serial(user_initiated=False)
         with self.lock:
             self.last_error = ""
             self.preferred_port = device
+            self.user_disconnected = False
 
         try:
             conn = serial.Serial(device, BAUDRATE, timeout=0.1, exclusive=True)
@@ -421,8 +443,9 @@ class PitboardDriver:
         except Exception:
             pass
 
-        self.serial_stop.clear()
+        conn_stop = threading.Event()
         with self.lock:
+            self.serial_stop = conn_stop
             self.serial_conn = conn
             self.source = "serial"
             self.current_port = device
@@ -430,15 +453,21 @@ class PitboardDriver:
             self.last_rx_time = 0.0
             self.frame_timestamps.clear()
 
-        self.serial_thread = threading.Thread(target=self._serial_loop, daemon=True)
+        self.serial_thread = threading.Thread(
+            target=self._serial_loop, args=(conn, conn_stop), daemon=True
+        )
         self.serial_thread.start()
         return True, f"Connecté sur {device}"
 
-    def disconnect_serial(self) -> None:
-        self.serial_stop.set()
+    def disconnect_serial(self, user_initiated: bool = False) -> None:
         with self.lock:
+            stop_evt = self.serial_stop
             conn = self.serial_conn
+            prev_thread = self.serial_thread
             self.serial_conn = None
+            self.serial_thread = None
+            if user_initiated:
+                self.user_disconnected = True
             if self.source == "serial":
                 self.source = "none"
             self.current_port = ""
@@ -446,19 +475,18 @@ class PitboardDriver:
             self.raw_us = [1500, 1500, 1500, 1500]
             self.raw_failsafe = True
             self.frame_timestamps.clear()
+        stop_evt.set()
         if conn is not None:
             try:
                 conn.close()
             except Exception:
                 pass
+        if prev_thread is not None and prev_thread is not threading.current_thread():
+            prev_thread.join(timeout=0.5)
 
-    def _serial_loop(self) -> None:
+    def _serial_loop(self, conn, conn_stop: threading.Event) -> None:
         consecutive_errors = 0
-        while not self.serial_stop.is_set() and not self.stop_event.is_set():
-            with self.lock:
-                conn = self.serial_conn
-            if conn is None:
-                break
+        while not conn_stop.is_set() and not self.stop_event.is_set():
             try:
                 raw_line = conn.readline()
                 consecutive_errors = 0
@@ -478,6 +506,8 @@ class PitboardDriver:
                     raw_us = [axis_norm_to_us(axis_int16_to_norm(vals[i])) for i in range(4)]
                 now = time.monotonic()
                 with self.lock:
+                    if self.serial_conn is not conn:
+                        break
                     self.raw_axes = vals
                     self.raw_us = raw_us
                     self.raw_failsafe = fs
@@ -489,13 +519,17 @@ class PitboardDriver:
             except ValueError:
                 continue
             except Exception as exc:
+                if conn_stop.is_set() or self.stop_event.is_set():
+                    break
                 consecutive_errors += 1
-                if consecutive_errors < 5 and not self.serial_stop.is_set():
+                if consecutive_errors < 5:
                     time.sleep(0.1)
                     continue
                 with self.lock:
+                    if self.serial_conn is not conn:
+                        break
                     self.last_error = f"Port Série perdu ({exc})"
-                self.disconnect_serial()
+                self.disconnect_serial(user_initiated=False)
                 break
 
     def _auto_reconnect_loop(self) -> None:
@@ -504,6 +538,7 @@ class PitboardDriver:
             with self.lock:
                 should_try = (
                     self.source == "none"
+                    and not self.user_disconnected
                     and self.config.get("autoReconnect", True)
                     and serial is not None
                 )
@@ -513,7 +548,6 @@ class PitboardDriver:
             ports = self.list_ports()
             if not ports:
                 continue
-            devices = [p["device"] for p in ports]
             target_info = next((p for p in ports if p["device"] == preferred), ports[0])
             target = target_info["device"]
             if target_info.get("usb") or (
@@ -638,7 +672,7 @@ class PitboardDriver:
             if "autoReconnect" in patch:
                 self.config["autoReconnect"] = bool(patch["autoReconnect"])
             cfg_copy = json.loads(json.dumps(self.config))
-        save_config(cfg_copy)
+        save_config(cfg_copy, self.config_file)
         return cfg_copy
 
     def build_snapshot(self) -> dict:
@@ -709,6 +743,13 @@ class PitboardDriver:
                 ch4 = round(clamp(raw_norm[3], -1.0, 1.0), 4)
                 shaped = [ch1, ch2, ch3, ch4]
 
+            cfg_snap = {
+                "mode": cfg["mode"],
+                "steering": dict(st_cfg),
+                "throttle": dict(th_cfg),
+                "keyboardThreshold": cfg["keyboardThreshold"],
+                "autoReconnect": cfg["autoReconnect"],
+            }
             payload = {
                 "type": "state",
                 "ts": round(time.time(), 4),
@@ -717,7 +758,7 @@ class PitboardDriver:
                 "source": src,
                 "port": self.current_port,
                 "emuPattern": self.emu_pattern,
-                "mode": cfg["mode"],
+                "mode": cfg_snap["mode"],
                 "failsafe": fs,
                 "hz": hz,
                 "axes": shaped,
@@ -726,7 +767,7 @@ class PitboardDriver:
                 "buttons": btns,
                 "error": self.last_error,
                 "clients": self.client_counts(),
-                "config": cfg,
+                "config": cfg_snap,
             }
         return payload
 
@@ -1210,11 +1251,13 @@ const bindMomentary = (id, idx) => {
 bindMomentary("btn-emu-aux1", 0);
 bindMomentary("btn-emu-aux2", 1);
 
-// Contrôle rapide de l'émulateur au clavier sur la page Dashboard
+// Contrôle rapide de l'émulateur au clavier sur la page Dashboard (actif uniquement en mode Émulateur)
 const keysDown = new Set();
 window.addEventListener("keydown", (e) => {
+  if (!lastState || lastState.source !== "emulator") return;
   if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
-  if (document.activeElement && document.activeElement.tagName === "INPUT") return;
+  const tag = document.activeElement && document.activeElement.tagName;
+  if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA" || tag === "BUTTON") return;
   e.preventDefault();
   keysDown.add(e.key);
   updateKeysEmu();
@@ -1223,6 +1266,12 @@ window.addEventListener("keyup", (e) => {
   if (!keysDown.has(e.key)) return;
   keysDown.delete(e.key);
   updateKeysEmu();
+});
+window.addEventListener("blur", () => {
+  if (keysDown.size > 0) {
+    keysDown.clear();
+    updateKeysEmu();
+  }
 });
 function updateKeysEmu() {
   manualAxes[0] = (keysDown.has("ArrowRight") ? 1 : 0) - (keysDown.has("ArrowLeft") ? 1 : 0);
@@ -1468,6 +1517,12 @@ def make_handler(driver: PitboardDriver):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
 
+        def handle_one_request(self):
+            try:
+                super().handle_one_request()
+            except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
+                self.close_connection = True
+
         def log_message(self, fmt, *args):
             return
 
@@ -1505,7 +1560,10 @@ def make_handler(driver: PitboardDriver):
             self.wfile.write(data)
 
         def _read_json_body(self) -> dict:
-            length = min(int(self.headers.get("Content-Length", "0") or "0"), 65536)
+            try:
+                length = min(max(0, int(self.headers.get("Content-Length", "0") or "0")), 65536)
+            except ValueError:
+                return {}
             if length <= 0:
                 return {}
             raw = self.rfile.read(length)
@@ -1592,7 +1650,7 @@ def make_handler(driver: PitboardDriver):
                 ok, msg = driver.connect_serial(str(body.get("device", "")))
                 self._send_json({"ok": ok, "message": msg}, 200 if ok else 400)
             elif parsed.path == "/api/disconnect":
-                driver.disconnect_serial()
+                driver.disconnect_serial(user_initiated=True)
                 self._send_json({"ok": True})
             elif parsed.path == "/api/config":
                 cfg = driver.update_config(body)
@@ -1610,6 +1668,55 @@ def make_handler(driver: PitboardDriver):
                 self.send_error(404)
 
     return Handler
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ConnectionResetError, BrokenPipeError, ConnectionAbortedError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def _open_in_chrome(target_url: str) -> None:
+    if sys.platform == "darwin" and os.path.exists("/Applications/Google Chrome.app"):
+        try:
+            subprocess.Popen(
+                ["open", "-a", "Google Chrome", target_url],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+            return
+        except Exception:
+            pass
+    elif sys.platform == "win32":
+        candidates = [
+            os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe"),
+            os.path.join(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
+            os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Microsoft", "Edge", "Application", "msedge.exe"),
+        ]
+        for exe in candidates:
+            if exe and os.path.exists(exe):
+                try:
+                    subprocess.Popen([exe, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return
+                except Exception:
+                    pass
+    else:
+        for bin_name in ("google-chrome", "chromium", "chromium-browser"):
+            exe = shutil.which(bin_name)
+            if exe:
+                try:
+                    subprocess.Popen([exe, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    return
+                except Exception:
+                    pass
+    webbrowser.open(target_url)
 
 
 def main():
@@ -1632,10 +1739,34 @@ def main():
         choices=("", "rc", "standard", "keyboard"),
         help="Forcer le mode de sortie (rc, standard, keyboard)",
     )
+    parser.add_argument(
+        "--config-file",
+        default=CONFIG_FILE,
+        help="Chemin du fichier JSON de configuration (défaut: tools/pitboard_driver_config.json)",
+    )
     parser.add_argument("--no-browser", action="store_true", help="Ne pas ouvrir le dashboard automatiquement")
     args = parser.parse_args()
 
-    driver = PitboardDriver()
+    url = f"http://{args.host}:{args.port}/"
+    driver = PitboardDriver(config_file=args.config_file)
+
+    try:
+        server = ReusableThreadingHTTPServer((args.host, args.port), make_handler(driver))
+    except OSError as exc:
+        # Vérifie si une instance HotRC tourne déjà sur ce port (ex. double-clic sur le lanceur)
+        try:
+            with urllib.request.urlopen(f"{url}api/state", timeout=1.5) as resp:
+                existing = json.loads(resp.read().decode("utf-8"))
+            if isinstance(existing, dict) and existing.get("type") == "state":
+                print(f"[HotRC Driver] Déjà en cours d'exécution sur {url}")
+                if not args.no_browser:
+                    _open_in_chrome(url)
+                return
+        except Exception:
+            pass
+        print(f"[HotRC Driver] Erreur : impossible d'écouter sur {args.host}:{args.port} ({exc}).")
+        sys.exit(1)
+
     if args.mode:
         driver.update_config({"mode": args.mode})
     if args.emu:
@@ -1658,52 +1789,11 @@ def main():
 
     driver.start()
 
-    ThreadingHTTPServer.allow_reuse_address = True
-    ThreadingHTTPServer.daemon_threads = True
-    server = ThreadingHTTPServer((args.host, args.port), make_handler(driver))
-    url = f"http://{args.host}:{args.port}/"
     print(f"[HotRC Driver] Serveur HTTP + WebSocket actif sur {url}")
     print(f"[HotRC Driver] Banc de test Gamepad API : {url}test")
 
-    def open_in_chrome(target_url: str) -> None:
-        if sys.platform == "darwin" and os.path.exists("/Applications/Google Chrome.app"):
-            try:
-                subprocess.Popen(
-                    ["open", "-a", "Google Chrome", target_url],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
-                return
-            except Exception:
-                pass
-        elif sys.platform == "win32":
-            candidates = [
-                os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Google", "Chrome", "Application", "chrome.exe"),
-                os.path.join(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), "Google", "Chrome", "Application", "chrome.exe"),
-                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Google", "Chrome", "Application", "chrome.exe"),
-                os.path.join(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)"), "Microsoft", "Edge", "Application", "msedge.exe"),
-                os.path.join(os.environ.get("PROGRAMFILES", r"C:\Program Files"), "Microsoft", "Edge", "Application", "msedge.exe"),
-            ]
-            for exe in candidates:
-                if exe and os.path.exists(exe):
-                    try:
-                        subprocess.Popen([exe, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        return
-                    except Exception:
-                        pass
-        else:
-            for bin_name in ("google-chrome", "chromium", "chromium-browser"):
-                exe = shutil.which(bin_name)
-                if exe:
-                    try:
-                        subprocess.Popen([exe, target_url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        return
-                    except Exception:
-                        pass
-        webbrowser.open(target_url)
-
     if not args.no_browser:
-        threading.Timer(0.4, lambda: open_in_chrome(url)).start()
+        threading.Timer(0.4, lambda: _open_in_chrome(url)).start()
 
     shutting_down = {"flag": False}
 

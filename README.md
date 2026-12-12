@@ -153,7 +153,7 @@ Le simulateur **Podium** sur [pitboardrc.com](https://pitboardrc.com/jeu-de-cour
    - **Méthode A — USB Direct (le plus simple : 0 Python, 0 terminal) :**
      - Branchez l'Arduino en USB, allumez la radio, puis ouvrez `https://pitboardrc.com/podium/` dans Chrome ou Edge.
      - Cliquez sur la pastille flottante **HotRC** en bas à droite → **USB Direct (Sans Python)** → choisissez le port Série de votre Arduino (`COMx` sur Windows, `/dev/cu.usbserial-*` sur Mac).
-     - Les fois suivantes, l'extension **se reconnecte automatiquement** dès que vous ouvrez PitboardRC (et au rebranchement USB) !
+     - Les réglages **Inversion, Deadzone, Expo RC, Dual-Rate** et le **Failsafe automatique** fonctionnent directement dans l'extension (avec reconnexion automatique à l'ouverture et au rebranchement USB) !
    - **Méthode B — Avec le Dashboard & réglages Expo / Dual-Rate / Émulateur (double-clic) :**
      - **Windows :** double-cliquez sur **`Lancer_PitboardRC.bat`** *(vérifie Python, installe `pyserial` si besoin et ouvre le dashboard dans Chrome/Edge)*.
      - **macOS :** double-cliquez sur **`Lancer_PitboardRC.command`** *(ou `python3 tools/pitboard_driver.py` dans un terminal)*.
