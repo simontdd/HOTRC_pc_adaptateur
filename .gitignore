@@ -10,3 +10,4 @@ venv/
 .vscode/ipch
 tools/pitboard_driver_config.json
 tools/calibration_report.json
+README.local.md
