@@ -1,0 +1,55 @@
+{
+  "manifest_version": 3,
+  "name": "HotRC Virtual Gamepad — PitboardRC",
+  "version": "1.0.0",
+  "description": "Transforme la radio HotRC (Arduino Nano / ESP32 Série) en manette analogique virtuelle 100 Hz pour PitboardRC Podium.",
+  "permissions": [
+    "storage"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1:8766/*",
+    "http://localhost:8766/*"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_title": "HotRC → PitboardRC",
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://pitboardrc.com/*",
+        "https://*.pitboardrc.com/*",
+        "http://127.0.0.1:8766/test*",
+        "http://localhost:8766/test*"
+      ],
+      "js": [
+        "gamepad_inject.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://pitboardrc.com/*",
+        "https://*.pitboardrc.com/*",
+        "http://127.0.0.1:8766/test*",
+        "http://localhost:8766/test*"
+      ],
+      "js": [
+        "content_bridge.js"
+      ],
+      "run_at": "document_start",
+      "world": "ISOLATED"
+    }
+  ]
+}

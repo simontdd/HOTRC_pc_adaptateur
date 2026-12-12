@@ -1,0 +1,135 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 430" width="920" height="430" role="img" aria-label="Schéma de câblage PC, MCU et récepteur HotRC">
+  <defs>
+    <style>
+      .bg { fill: #0f172a; stroke: #334155; stroke-width: 1.5; }
+      .box { fill: #162033; stroke: #475569; stroke-width: 1.5; }
+      .box-accent { fill: #162033; stroke: #ff6b1a; stroke-width: 1.6; }
+      .plug { fill: #1e293b; stroke: #64748b; stroke-width: 1.2; }
+      .title { font: 700 16px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #f8fafc; }
+      .box-title { font: 700 14px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #f8fafc; }
+      .sub { font: 500 11.5px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #94a3b8; }
+      .pin { font: 600 12px "SF Mono", Menlo, Consolas, monospace; fill: #e2e8f0; }
+      .pin-muted { font: 500 11.5px "SF Mono", Menlo, Consolas, monospace; fill: #64748b; }
+      .wire-lbl { font: 600 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+      .note { font: 500 11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #94a3b8; }
+    </style>
+  </defs>
+
+  <!-- Fond -->
+  <rect class="bg" x="6" y="6" width="908" height="418" rx="16" />
+
+  <!-- Titre -->
+  <text class="title" x="460" y="36" text-anchor="middle">Schéma de câblage — PC ◄─ USB ─► MCU ◄─ PWM ─► Récepteur HotRC</text>
+
+  <!-- ================= PC ================= -->
+  <rect class="box" x="44" y="60" width="210" height="62" rx="10" />
+  <text class="box-title" x="149" y="87" text-anchor="middle">PC / Mac</text>
+  <text class="sub" x="149" y="106" text-anchor="middle">Google Chrome / PitboardRC</text>
+
+  <!-- Câble USB -->
+  <line x1="149" y1="122" x2="149" y2="178" stroke="#38bdf8" stroke-width="3" />
+  <rect x="103" y="138" width="92" height="22" rx="11" fill="#0c4a6e" stroke="#38bdf8" stroke-width="1.2" />
+  <text class="wire-lbl" x="149" y="153" text-anchor="middle" fill="#e0f2fe">USB / USB-C</text>
+
+  <!-- ================= MCU ================= -->
+  <rect class="box" x="44" y="178" width="210" height="202" rx="12" />
+  <text class="box-title" x="149" y="203" text-anchor="middle">MCU (Arduino / ESP32)</text>
+  <text class="sub" x="149" y="220" text-anchor="middle">ex. Arduino Nano : A0, A1, 5V, GND</text>
+  <line x1="60" y1="231" x2="238" y2="231" stroke="#334155" stroke-width="1" />
+
+  <!-- Broches MCU -->
+  <!-- CH1 -->
+  <text class="pin" x="236" y="256" text-anchor="end">data 1 (Dir / A0)</text>
+  <circle cx="254" cy="252" r="5" fill="#facc15" stroke="#0f172a" stroke-width="1.5" />
+
+  <!-- CH2 -->
+  <text class="pin" x="236" y="288" text-anchor="end">data 2 (Gaz / A1)</text>
+  <circle cx="254" cy="284" r="5" fill="#fb923c" stroke="#0f172a" stroke-width="1.5" />
+
+  <!-- 5V -->
+  <text class="pin" x="236" y="324" text-anchor="end" fill="#fca5a5">+5V (VCC)</text>
+  <circle cx="254" cy="320" r="5" fill="#ef4444" stroke="#0f172a" stroke-width="1.5" />
+
+  <!-- GND -->
+  <text class="pin" x="236" y="356" text-anchor="end" fill="#cbd5e1">GND (−)</text>
+  <circle cx="254" cy="352" r="5" fill="#94a3b8" stroke="#0f172a" stroke-width="1.5" />
+
+  <!-- ================= RÉCEPTEUR HOTRC ================= -->
+  <rect class="box-accent" x="518" y="88" width="358" height="296" rx="12" />
+  <text class="box-title" x="697" y="114" text-anchor="middle" fill="#ff853d">Récepteur HotRC</text>
+  <line x1="534" y1="125" x2="860" y2="125" stroke="#334155" stroke-width="1" />
+
+  <!-- En-têtes colonnes S / + / - -->
+  <text class="pin" x="568" y="148" text-anchor="middle" fill="#facc15">S</text>
+  <text class="pin" x="608" y="148" text-anchor="middle" fill="#ef4444">+</text>
+  <text class="pin" x="648" y="148" text-anchor="middle" fill="#94a3b8">−</text>
+  <text class="sub" x="688" y="148">Canal</text>
+
+  <!-- CH1 Direction (y=180) -->
+  <rect x="556" y="168" width="24" height="24" rx="5" fill="rgba(250,204,21,0.16)" stroke="#facc15" stroke-width="1.5" />
+  <circle cx="568" cy="180" r="4" fill="#facc15" />
+  <circle cx="608" cy="180" r="3" fill="#475569" />
+  <circle cx="648" cy="180" r="3" fill="#475569" />
+  <text class="pin" x="688" y="184">CH1 — Direction</text>
+
+  <!-- CH2 Gaz (y=216) -->
+  <rect x="556" y="204" width="24" height="24" rx="5" fill="rgba(251,146,60,0.16)" stroke="#fb923c" stroke-width="1.5" />
+  <circle cx="568" cy="216" r="4" fill="#fb923c" />
+  <circle cx="608" cy="216" r="3" fill="#475569" />
+  <circle cx="648" cy="216" r="3" fill="#475569" />
+  <text class="pin" x="688" y="220">CH2 — Gaz / Frein</text>
+
+  <!-- CH3 Aux 1 (y=252) -->
+  <circle cx="568" cy="252" r="3" fill="#475569" />
+  <circle cx="608" cy="252" r="3" fill="#475569" />
+  <circle cx="648" cy="252" r="3" fill="#475569" />
+  <text class="pin-muted" x="688" y="256">CH3 — Aux 1 (optionnel)</text>
+
+  <!-- CH4 Aux 2 (y=288) -->
+  <circle cx="568" cy="288" r="3" fill="#475569" />
+  <circle cx="608" cy="288" r="3" fill="#475569" />
+  <circle cx="648" cy="288" r="3" fill="#475569" />
+  <text class="pin-muted" x="688" y="292">CH4 — Aux 2 (optionnel)</text>
+
+  <!-- CH5 Alim commune (y=328) -->
+  <circle cx="568" cy="328" r="3" fill="#475569" />
+  <rect x="596" y="316" width="24" height="24" rx="5" fill="rgba(239,68,68,0.18)" stroke="#ef4444" stroke-width="1.5" />
+  <circle cx="608" cy="328" r="4" fill="#ef4444" />
+  <rect x="636" y="316" width="24" height="24" rx="5" fill="rgba(148,163,184,0.18)" stroke="#94a3b8" stroke-width="1.5" />
+  <circle cx="648" cy="328" r="4" fill="#94a3b8" />
+  <text class="pin" x="688" y="332">CH5 — Alim (+5V / GND)</text>
+
+  <!-- Légende S / + / - en bas du récepteur -->
+  <text class="sub" x="568" y="372" text-anchor="middle" fill="#facc15">Signal</text>
+  <text class="sub" x="608" y="372" text-anchor="middle" fill="#ef4444">+5V</text>
+  <text class="sub" x="648" y="372" text-anchor="middle" fill="#94a3b8">GND</text>
+
+  <!-- ================= FILS (0 croisement) ================= -->
+  <!-- Fil CH1 Direction (jaune) -->
+  <polyline points="259,252 332,252 332,180 556,180" fill="none" stroke="#facc15" stroke-width="2.6" stroke-linejoin="round" />
+  <rect class="plug" x="466" y="172" width="26" height="16" rx="3" />
+  <text class="wire-lbl" x="398" y="173" text-anchor="middle" fill="#facc15">Signal CH1</text>
+
+  <!-- Fil CH2 Gaz (orange) -->
+  <polyline points="259,284 366,284 366,216 556,216" fill="none" stroke="#fb923c" stroke-width="2.6" stroke-linejoin="round" />
+  <rect class="plug" x="466" y="208" width="26" height="16" rx="3" />
+  <text class="wire-lbl" x="415" y="209" text-anchor="middle" fill="#fb923c">Signal CH2</text>
+
+  <!-- Fil +5V (rouge) -> CH5 '+' -->
+  <polyline points="259,320 538,320 538,308 608,308 608,316" fill="none" stroke="#ef4444" stroke-width="2.6" stroke-linejoin="round" />
+  <text class="wire-lbl" x="392" y="313" text-anchor="middle" fill="#fca5a5">+5V (rail commun)</text>
+
+  <!-- Fil GND (gris clair) -> CH5 '-' -->
+  <polyline points="259,352 648,352 648,340" fill="none" stroke="#94a3b8" stroke-width="2.6" stroke-linejoin="round" />
+  <text class="wire-lbl" x="392" y="368" text-anchor="middle" fill="#cbd5e1">GND (masse commune)</text>
+
+  <!-- Connecteur 2-3 broches alim sur CH5 (par-dessus les fils) -->
+  <rect class="plug" x="466" y="310" width="26" height="50" rx="4" />
+  <line x1="484" y1="320" x2="491" y2="320" stroke="#ef4444" stroke-width="2" />
+  <line x1="484" y1="352" x2="491" y2="352" stroke="#94a3b8" stroke-width="2" />
+
+  <!-- Note bas de schéma -->
+  <text class="note" x="460" y="407" text-anchor="middle">
+    Les rails +5V et GND sont communs à tous les canaux sur le récepteur HotRC • Sur ESP32 : adapter les fils Signal (S) en 3,3 V
+  </text>
+</svg>
